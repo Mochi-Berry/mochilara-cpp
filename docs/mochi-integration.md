@@ -167,3 +167,30 @@ Inbound files are ours-only: `packages/mochi/bridge/**` (including the inbound r
 `ServiceProvider.h`), `config/mochi.json`, `docs/**`. Core edits remain the same three
 files (`laravelcpp.json`, `bootstrap/providers.cpp`, `.gitignore`); `config/mochi.json`
 adds `inbound_prefix` and `max_hops` but is ours-only.
+
+## Working binary and smoke test (P7)
+
+The lane must be run with a binary that exports its MBJS_* symbols so the
+native mochilara module can resolve them from the host image:
+- Use `E:\bcf\mochiberry\build\mbjs.exe` (or `build_delta\mbjs.exe`).
+- The default `build\mbjs.exe` shipped earlier did not export symbols
+  (`--export-all-symbols` missing); copying the delta binary over it fixes it.
+  Root cause: the prebuilt `build\mbjs.exe` was built without
+  `-Wl,--export-all-symbols`, so `GetModuleHandleA(NULL)` could not resolve
+  MBJS_* and `mbjs_call_module` failed with "initialization error".
+
+Single command:
+```
+cd E:\bcf\mochilara-cpp
+bash scripts/bridge-smoke.sh
+```
+It builds the host, runs the Mochi suite + bridge self-check, flips config,
+starts both servers, checks host->lane and lane->host, and restores
+`enabled:false` (even on failure).
+
+## Merge rehearsal (P7)
+
+Rehearsed `git merge upstream/master` in a scratch clone: core files merged as
+documented, bridge routes still work, C++ build clean. Playbook confirmed:
+only `bootstrap/providers.cpp`, `laravelcpp.json`, `.gitignore` are core edits;
+everything else lives under `packages/mochi/` and `config/mochi.json`.
