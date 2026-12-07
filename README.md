@@ -246,3 +246,16 @@ Or CMake: `cmake -B build -S . && cmake --build build --config Release`.
 ```powershell
 laravelcpp artisan migrate:fresh --seed
 ```
+
+---
+
+## Mochi-Berry fork notes
+
+This repository is a **fork of `stepanusjanu19/LaravelCPP`** pinned at commit
+`aeba55e4` (2026-12-07). It carries the `mochi/bridge` package, the merge
+playbook (`docs/mochi-integration.md`), and the `laravelcpp-integration`
+branch that implements the two-way bridge with MochiLara.
+
+- The JavaScript half of the bridge lives in
+  [Mochi-Berry/mochilara](https://github.com/Mochi-Berry/mochilara).
+- License: GPL-3.0 (inherited from upstream).
