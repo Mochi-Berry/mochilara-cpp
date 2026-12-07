@@ -42,6 +42,7 @@ struct RequestEnvelope {
     std::map<std::string, std::string> headers;
     std::string body;
     std::string remote = "127.0.0.1";
+    Value context = Value::object();
 
     /**
      * Snapshot a framework request.  `path` is explicit because the harness
@@ -55,6 +56,16 @@ struct RequestEnvelope {
         envelope.headers = request.headers();
         envelope.body = request.body();
         envelope.remote = request.ip();
+        envelope.context = Value::object();
+        Value user = Value::object();
+        user["id"] = request.header("x-user", "anonymous");
+        user["remote"] = request.ip();
+        envelope.context["user"] = user;
+        Value req = Value::object();
+        req["method"] = request.method();
+        req["path"] = request.path();
+        req["locale"] = request.header("accept-language", "en");
+        envelope.context["request"] = req;
 
         std::string query;
         for (const auto& entry : request.queryData().entries()) {
@@ -77,6 +88,7 @@ struct RequestEnvelope {
         value["headers"] = headerValue;
         value["body"] = body;
         value["remote"] = remote;
+        value["context"] = context;
         return value;
     }
 

@@ -161,6 +161,9 @@ public:
             if (env.has("headers") && env["headers"].isObject()) {
                 for (const auto& entry : env["headers"].entries()) headers[entry.first] = entry.second.toString();
             }
+            if (env.has("context")) {
+                headers["x-mochi-context"] = env["context"].dump();
+            }
             Illuminate::Http::Request inner = Illuminate::Http::Request::fromHttp(method, path + (query.empty() ? "" : "?" + query), headers, body, remote);
             try {
                 Illuminate::Http::Response innerResp = app_.router().dispatch(inner);
@@ -182,6 +185,56 @@ public:
                 return Illuminate::Http::JsonResponse(err, 500);
             }
         });
+
+        // P8 demo: host asks the lane whether a request is allowed, lane calls
+        // back into the host for a record lookup (host -> lane -> host).
+        router.get(prefix + "/access-direct", [](Illuminate::Http::Request& request) -> Illuminate::Http::Response {
+            Value body = Value::object();
+            body["allowed"] = true;
+            body["source"] = "host-direct";
+            body["path"] = request.path();
+            return Illuminate::Http::JsonResponse(body, 200);
+        });
+
+        router.get(prefix + "/access-demo", [this](Illuminate::Http::Request& request) -> Illuminate::Http::Response {
+            const auto transportAny = app_.container().makeAny("Mochi\\Bridge\\Transport");
+            const auto transport = std::any_cast<std::shared_ptr<Transport>>(transportAny);
+            static int demoCounter = 0;
+            std::string id = request.header("x-request-id", "");
+            if (id.empty()) id = "demo-" + std::to_string(++demoCounter);
+            RequestEnvelope envelope = RequestEnvelope::from(request, "/access-demo", id);
+            try {
+                ResponseEnvelope response = transport->send(envelope);
+                Value parsed = Value::parse(response.body);
+                if (parsed.isObject() && parsed.has("allowed") && !parsed["allowed"].truthy()) {
+                    std::string reason = parsed.has("reason") ? parsed["reason"].toString() : "rejected by lane";
+                    Value body = Value::object();
+                    body["allowed"] = false;
+                    body["reason"] = reason;
+                    return Illuminate::Http::JsonResponse(body, 403);
+                }
+                return response.toResponse();
+            } catch (const std::exception& exception) {
+                Value body = Value::object();
+                body["error"] = "bridge_unavailable";
+                body["message"] = exception.what();
+                return Illuminate::Http::JsonResponse(body, 503);
+            }
+        });
+
+        router.get(inboundPrefix + "/record", [](Illuminate::Http::Request& request) -> Illuminate::Http::Response {
+            Value body = Value::object();
+            std::string resource = "public";
+            for (const auto& entry : request.queryData().entries()) {
+                if (entry.first == "resource") resource = entry.second.toString();
+            }
+            body["id"] = "rec-1";
+            body["owner"] = "host";
+            body["value"] = "host-owned record";
+            body["resource"] = resource;
+            return Illuminate::Http::JsonResponse(body, 200);
+        });
+
     }
 };
 
