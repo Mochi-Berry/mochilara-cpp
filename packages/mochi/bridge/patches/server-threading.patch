@@ -1,0 +1,45 @@
+--- a/vendor/illuminate/server/Illuminate/Http/Server.h	2026-12-08 00:00:13.025417500 +0700
++++ b/vendor/illuminate/server/Illuminate/Http/Server.h	2026-12-07 23:35:09.104256300 +0700
+@@ -13,6 +13,7 @@
+ #endif
+ 
+ #include <cstddef>
++#include <thread>
+ #include <ctime>
+ #include <fstream>
+ #include <iostream>
+@@ -55,20 +56,22 @@
+             if (client == Invalid) continue;
+ 
+             setTimeout(client);
+-            try {
+-                handleClient(client);
+-            } catch (const std::exception& exception) {
+-                std::cerr << "Request error: " << exception.what() << "
+-";
++            std::thread worker([this, client]() {
+                 try {
+-                    Response response("Internal Server Error", 500);
+-                    response.headers["Content-Type"] = "text/plain";
+-                    response.headers["Connection"] = "close";
+-                    sendAll(client, response.serialize());
+-                } catch (...) {
++                    handleClient(client);
++                } catch (const std::exception& exception) {
++                    std::cerr << "Request error: " << exception.what() << "\n";
++                    try {
++                        Response response("Internal Server Error", 500);
++                        response.headers["Content-Type"] = "text/plain";
++                        response.headers["Connection"] = "close";
++                        sendAll(client, response.serialize());
++                    } catch (...) {
++                    }
+                 }
+-            }
+-            closeSocket(client);
++                closeSocket(client);
++            });
++            worker.detach();
+         }
+         closeSocket(server);
+     }

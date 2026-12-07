@@ -26,6 +26,15 @@ if ! "$MBJS" -m "$LANE_ROOT/scripts/bridge-selfcheck.js" >/dev/null 2>&1; then
   if [ -f "$MBJS_DELTA" ]; then cp "$MBJS_DELTA" "$MBJS"; fi
 fi
 
+# Apply the committed threading patch to the (gitignored) vendor tree if needed.
+if [ -f "$ROOT/vendor/illuminate/server/Illuminate/Http/Server.h" ]; then
+  if ! grep -q "std::thread worker" "$ROOT/vendor/illuminate/server/Illuminate/Http/Server.h"; then
+    (cd "$ROOT" && patch -p1 < "$ROOT/packages/mochi/bridge/patches/server-threading.patch") >/tmp/smoke_patch.log 2>&1
+    if [ $? -ne 0 ]; then echo "PATCH: FAIL"; cat /tmp/smoke_patch.log; exit 1; fi
+  fi
+fi
+echo "PATCH: PASS"
+
 inc="-I."
 for d in "$ROOT"/vendor/*/; do for p in "$d"*/; do inc="$inc -I$p"; done; done
 g++ -std=c++17 $inc -o "$HOST_BIN" \

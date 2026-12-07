@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <stdexcept>
 #include <string>
+#include <chrono>
 
 #include "Mochi/Bridge/Contract.h"
 #include "Mochi/Bridge/Envelope.h"
@@ -17,14 +19,6 @@
 
 namespace Mochi::Bridge {
 
-/**
- * bridge-v1 over loopback HTTP — one POST per envelope.
- *
- * The lane is a separate process on 127.0.0.1, so this transport links nothing
- * and shares nothing with it: no engine, no JS runtime, no GPL coupling beyond
- * the documented envelope.  Windows uses Winsock2 (already linked by the
- * harness for its own server); elsewhere the lane is reported as unavailable.
- */
 class LoopbackTransport : public Transport {
 public:
     LoopbackTransport(std::string host, int port, std::string secret, int timeoutMs)
@@ -76,7 +70,6 @@ private:
             throw std::runtime_error("bridge: lane answered HTTP " + std::to_string(status));
         }
 
-        // Trim to Content-Length when the lane sent one (it always does).
         const std::string lower = [&head] {
             std::string copy = head;
             for (char& c : copy) {
@@ -140,6 +133,19 @@ private:
             const int read = ::recv(socketHandle, buffer, sizeof(buffer), 0);
             if (read > 0) {
                 raw.append(buffer, static_cast<std::size_t>(read));
+                const auto sep = raw.find("\r\n\r\n");
+                if (sep != std::string::npos) {
+                    std::string head = raw.substr(0, sep);
+                    std::string lower = head;
+                    for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                    const auto h = lower.find("\r\ncontent-length:");
+                    if (h != std::string::npos) {
+                        const auto vs = h + std::string("\r\ncontent-length:").size();
+                        const auto ve = lower.find("\r\n", vs);
+                        const std::size_t len = static_cast<std::size_t>(std::atoll(lower.substr(vs, ve == std::string::npos ? std::string::npos : ve - vs).c_str()));
+                        if (raw.size() >= sep + 4 + len) break;
+                    }
+                }
                 continue;
             }
             break;  // 0 = closed, <0 = timeout/error after a complete answer

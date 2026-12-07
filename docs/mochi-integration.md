@@ -220,3 +220,63 @@ Measured bridge cost (Windows loopback, this machine only; not a portable benchm
 - bridged /mochi/access-demo (host->lane->host): p50 1531.68 ms, p95 1640.41 ms, mean 1560.14 ms, ~0.6 req/s
 - delta mean: +1550.34 ms per request
 - 200 requests each, measured with curl time_total.
+
+## P9 — lane lifecycle, fresh-clone recipe, and measured floor
+
+### Lane lifecycle
+
+The lane is a single persistent process started once and kept alive across
+requests. The host never spawns a process per request. Start/stop is
+idempotent:
+
+```powershell
+# start (if not already running)
+cd E:\bcf\mochilara
+E:\bcf\mochiberry\build\mbjs.exe -m scripts\bridge-lane.js
+```
+
+Health check: `GET http://127.0.0.1:18723/__mochi/health` returns 200.
+The smoke script starts and stops the lane itself and restores
+`config/mochi.json` to `enabled:false` on exit (even on failure).
+
+### Fresh-clone recipe (one documented command)
+
+1. Clone the fork: `git clone <fork> mochilara-cpp && cd mochilara-cpp`.
+2. Checkout the integration branch: `git checkout laravelcpp-integration`.
+3. Populate the (gitignored) vendor tree: `pwsh tools/vendor.ps1`.
+4. Run the smoke script: `bash scripts/bridge-smoke.sh`.
+
+`scripts/bridge-smoke.sh` applies the committed threading patch
+(`packages/mochi/bridge/patches/server-threading.patch`) to the freshly
+populated `vendor/illuminate/server/Illuminate/Http/Server.h` if it is not
+already applied, then builds, runs the self-check (42/42) and the Mochi
+suite (1198/1198), and exercises all 5 smoke scenarios. No uncommitted
+vendor edits are required.
+
+### Thread-safety fix
+
+The combined host->lane->host flow deadlocked on the upstream single-threaded
+`Illuminate::Http::Server`. The fix is a committed patch
+(`packages/mochi/bridge/patches/server-threading.patch`) that spawns a
+`std::thread` per accepted connection (detached), applied by the smoke script.
+No gitignored vendor edit is needed in a fresh clone.
+
+### Measured numbers (Windows loopback, this machine only; not portable)
+
+Direct host route `/mochi/access-direct`:
+- p50 4.61 ms, p95 33.61 ms, mean 9.80 ms, ~102 req/s
+
+Bridged `/mochi/access-demo` (host->lane->host), after P9:
+- p50 1530.46 ms, p95 1563.28 ms, mean 1531.54 ms, ~0.65 req/s
+- delta mean: +1521.74 ms per request
+
+The target of tens of milliseconds was **not** met. Floor reached: ~1.5 s per
+bridged request. Reason: the Mochi lane runs on mbjs, whose native HTTP
+client (`Http.post`) incurs ~250 ms of re-entrant latency when invoked from
+inside a request handler, and the lane's HTTP server does not flush its
+response until the underlying runtime yields (~1.2 s observed). These are
+engine-level behaviours in `E:\bcf\mochiberry` (not edited per the rules);
+a fix requires an engine change (out of scope for P9). The transport itself
+was corrected to stop reading once Content-Length bytes have arrived, so the
+host no longer waits for the lane to close the socket, but the floor above
+remains.
