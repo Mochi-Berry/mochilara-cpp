@@ -21,4 +21,9 @@ inline const std::string DefaultHost = "127.0.0.1";
 inline constexpr int DefaultPort = 18724;
 inline const std::string DefaultSecretEnv = "MOCHI_BRIDGE_SECRET";
 
+inline constexpr int MaxHops = 4;
+
+inline const std::string InboundPrefix = "/mochi-inbound";
+inline const std::string InboundDispatchPath = "/mochi-inbound/dispatch";
+
 }  // namespace Mochi::Bridge
