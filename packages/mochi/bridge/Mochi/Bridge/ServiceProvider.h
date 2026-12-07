@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <map>
 
 #include "Illuminate/Contracts/Http/Kernel.h"
 #include "Illuminate/Foundation/Application.h"
@@ -54,6 +55,8 @@ public:
             const auto transportAny = container.makeAny("Mochi\\Bridge\\Transport");
             const std::shared_ptr<Transport> transport = std::any_cast<std::shared_ptr<Transport>>(transportAny);
             const std::string prefix = Illuminate::config("mochi.prefix", Value("/mochi")).toString();
+        const std::string inboundPrefix = Illuminate::config("mochi.inbound_prefix", Value(InboundPrefix)).toString();
+        const int maxHops = static_cast<int>(Illuminate::config("mochi.max_hops", Value(MaxHops)).asInt());
             const bool enabled = Illuminate::config("mochi.enabled", Value(false)).truthy();
             return std::any(std::make_shared<ProxyToMochi>(transport, prefix, enabled));
         });
@@ -62,6 +65,8 @@ public:
     void boot() override {
         const bool enabled = Illuminate::config("mochi.enabled", Value(false)).truthy();
         const std::string prefix = Illuminate::config("mochi.prefix", Value("/mochi")).toString();
+        const std::string inboundPrefix = Illuminate::config("mochi.inbound_prefix", Value(InboundPrefix)).toString();
+        const int maxHops = static_cast<int>(Illuminate::config("mochi.max_hops", Value(MaxHops)).asInt());
 
         auto& router = app_.router();
 
@@ -86,6 +91,97 @@ public:
                 return proxy->forward(request);
             });
         }
+
+        // Inbound (lane -> host) conformance/demo surface.
+        router.post(inboundPrefix + "/whoami", [](Illuminate::Http::Request& request) -> Illuminate::Http::Response {
+            (void)request;
+            Value body = Value::object();
+            body["service"] = "laravelcpp";
+            body["host"] = true;
+            return Illuminate::Http::JsonResponse(body, 200);
+        });
+
+        router.post(inboundPrefix + "/echo", [](Illuminate::Http::Request& request) -> Illuminate::Http::Response {
+            Value body = Value::object();
+            body["echoed"] = request.body();
+            return Illuminate::Http::JsonResponse(body, 200);
+        });
+
+        router.post(inboundPrefix + "/dispatch", [this, maxHops](Illuminate::Http::Request& request) -> Illuminate::Http::Response {
+            const std::string raw = request.body();
+            std::string id;
+            Value env;
+            try { env = Value::parse(raw); } catch (...) {
+                Value err = Value::object();
+                err["v"] = Version; err["id"] = id; err["status"] = 400;
+                Value h = Value::object(); h["content-type"] = "application/json; charset=utf-8";
+                err["headers"] = h;
+                Value b = Value::object(); b["error"] = "bad_envelope"; b["message"] = "envelope must be a JSON object";
+                err["body"] = b.dump(); err["hop"] = 0;
+                return Illuminate::Http::JsonResponse(err, 400);
+            }
+            if (!env.isObject()) {
+                Value err = Value::object();
+                err["v"] = Version; err["id"] = id; err["status"] = 400;
+                Value h = Value::object(); h["content-type"] = "application/json; charset=utf-8";
+                err["headers"] = h;
+                Value b = Value::object(); b["error"] = "bad_envelope"; b["message"] = "envelope must be a JSON object";
+                err["body"] = b.dump(); err["hop"] = 0;
+                return Illuminate::Http::JsonResponse(err, 400);
+            }
+            id = env.has("id") ? env["id"].toString() : "";
+            const int v = env.has("v") ? static_cast<int>(env["v"].asInt()) : 0;
+            const int hop = env.has("hop") ? static_cast<int>(env["hop"].asInt()) : 0;
+            if (v != Version) {
+                Value err = Value::object();
+                err["v"] = Version; err["id"] = id; err["status"] = 400;
+                Value h = Value::object(); h["content-type"] = "application/json; charset=utf-8";
+                err["headers"] = h;
+                Value b = Value::object(); b["error"] = "bad_version"; b["message"] = "unsupported bridge version: " + std::to_string(v);
+                err["body"] = b.dump(); err["hop"] = hop;
+                return Illuminate::Http::JsonResponse(err, 400);
+            }
+            if (hop > maxHops) {
+                Value err = Value::object();
+                err["v"] = Version; err["id"] = id; err["status"] = 429;
+                Value h = Value::object(); h["content-type"] = "application/json; charset=utf-8";
+                err["headers"] = h;
+                Value b = Value::object(); b["error"] = "loop_limit"; b["message"] = "max hop count exceeded";
+                err["body"] = b.dump(); err["hop"] = hop;
+                return Illuminate::Http::JsonResponse(err, 429);
+            }
+            std::string method = env.has("method") ? env["method"].toString() : "GET";
+            for (char& c : method) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+            std::string path = env.has("path") ? env["path"].toString() : "/";
+            if (path.empty()) path = "/";
+            std::string query = env.has("query") ? env["query"].toString() : "";
+            std::string body = env.has("body") ? env["body"].toString() : "";
+            std::string remote = env.has("remote") ? env["remote"].toString() : "127.0.0.1";
+            std::map<std::string, std::string> headers;
+            if (env.has("headers") && env["headers"].isObject()) {
+                for (const auto& entry : env["headers"].entries()) headers[entry.first] = entry.second.toString();
+            }
+            Illuminate::Http::Request inner = Illuminate::Http::Request::fromHttp(method, path + (query.empty() ? "" : "?" + query), headers, body, remote);
+            try {
+                Illuminate::Http::Response innerResp = app_.router().dispatch(inner);
+                Value out = Value::object();
+                out["v"] = Version; out["id"] = id; out["status"] = innerResp.status;
+                Value ho = Value::object();
+                for (const auto& entry : innerResp.headers) ho[entry.first] = entry.second;
+                out["headers"] = ho;
+                out["body"] = innerResp.body;
+                out["hop"] = hop + 1;
+                return Illuminate::Http::JsonResponse(out, 200);
+            } catch (const std::exception& exception) {
+                Value err = Value::object();
+                err["v"] = Version; err["id"] = id; err["status"] = 500;
+                Value h = Value::object(); h["content-type"] = "application/json; charset=utf-8";
+                err["headers"] = h;
+                Value b = Value::object(); b["error"] = "lane_error"; b["message"] = exception.what();
+                err["body"] = b.dump(); err["hop"] = hop;
+                return Illuminate::Http::JsonResponse(err, 500);
+            }
+        });
     }
 };
 
