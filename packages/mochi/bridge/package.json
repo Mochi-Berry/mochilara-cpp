@@ -1,0 +1,13 @@
+{
+  "name": "mochi/bridge",
+  "description": "bridge-v1 client for the MochiLara lane: envelope, loopback transport, proxy middleware and service provider",
+  "version": "1.0.0",
+  "license": "GPL-3.0-only",
+  "require": {
+    "illuminate/contracts": "*",
+    "illuminate/foundation": "*",
+    "illuminate/http": "*",
+    "illuminate/routing": "*",
+    "illuminate/support": "*"
+  }
+}
