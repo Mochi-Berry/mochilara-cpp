@@ -17,7 +17,8 @@
     "illuminate/view": "*",
     "illuminate/validation": "*",
     "illuminate/auth": "*",
-    "illuminate/server": "*"
+    "illuminate/server": "*",
+    "mochi/bridge": "*"
   },
   "autoload": {
     "psr-4": {

@@ -19,3 +19,4 @@ storage/framework/database.json
 storage/framework/sessions/*.json
 storage/framework/cache/throttle/
 storage/logs/*.log
+storage/mochi/
