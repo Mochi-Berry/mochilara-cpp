@@ -116,3 +116,54 @@ message), then run the verification below.
 7. Bridge self-check: `mbjs.exe -m scripts/bridge-selfcheck.js` -> 23/23.
 
 Report the same numbers as before the merge so drift is visible.
+
+## Bidirectional bridge (P6)
+
+LaravelCpp also exposes an inbound surface for the lane:
+
+- `POST /mochi-inbound/whoami` -> `{"service":"laravelcpp","host":true}`
+- `POST /mochi-inbound/echo` -> `{"echoed":<body>}`
+- `POST /mochi-inbound/dispatch` -> accepts a bridge-v1 envelope, validates version/hop,
+  dispatches to the host router, and returns a bridge-v1 response envelope.
+
+The lane calls these via `createHostClient` in `mochi_modules/bridge/bridge.js` (same
+envelope, same transport abstraction). Host -> lane still uses `LoopbackTransport`.
+
+### Error codes
+
+| code | HTTP | meaning |
+|---|---|---|
+| bad_envelope | 400 | envelope is not a JSON object |
+| bad_version | 400 | unsupported bridge version |
+| bad_signature | 401 | HMAC mismatch |
+| bridge_unavailable | 503 | host->lane transport down |
+| host_unavailable | 503 | lane->host transport down |
+| lane_error | 500 | handler threw |
+| loop_limit | 429 | max hop count exceeded (MAX_HOPS=4) |
+| (404) | 404 | unknown route |
+
+### Hop safety
+
+Each traversal increments `hop`. A dispatch refuses when `hop > MAX_HOPS`, so a mutually
+recursive host<->lane chain terminates with `loop_limit` instead of deadlocking.
+
+### Running both lanes
+
+Lane (native-module-capable binary):
+```
+cd E:\bcf\mochilara
+E:\bcf\mochiberry\build_delta\mbjs.exe -m scripts/bridge-lane.js
+```
+
+Host:
+```
+cd E:\bcf\mochilara-cpp
+.\laravelcpp.exe artisan serve --host=127.0.0.1 --port=8000
+```
+
+### Merge playbook notes
+
+Inbound files are ours-only: `packages/mochi/bridge/**` (including the inbound routes in
+`ServiceProvider.h`), `config/mochi.json`, `docs/**`. Core edits remain the same three
+files (`laravelcpp.json`, `bootstrap/providers.cpp`, `.gitignore`); `config/mochi.json`
+adds `inbound_prefix` and `max_hops` but is ours-only.
