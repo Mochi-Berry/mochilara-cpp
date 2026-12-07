@@ -194,3 +194,29 @@ Rehearsed `git merge upstream/master` in a scratch clone: core files merged as
 documented, bridge routes still work, C++ build clean. Playbook confirmed:
 only `bootstrap/providers.cpp`, `laravelcpp.json`, `.gitignore` are core edits;
 everything else lives under `packages/mochi/` and `config/mochi.json`.
+
+## P8 — real end-to-end feature: access decision
+
+Flow (host -> lane -> host):
+```
+client -> LaravelCPP /mochi/access-demo?resource=...
+  host builds RequestEnvelope (context: user.id, request.method/path/locale)
+  host -> lane POST /__mochi/dispatch  (envelope, hop 0)
+  lane /access-demo reads x-mochi-context header
+  if (resource starts "private-" && user == "anonymous") -> 403 authentication required
+  else lane -> host POST /mochi-inbound/dispatch (record lookup, hop 1)
+  host /mochi-inbound/record returns host-owned record
+  lane returns { allowed:true, resource, user, record }
+  host applies: allowed -> 200 with lane body; rejected -> 403 with reason
+```
+
+Data crossing the boundary:
+- Host->lane: method, path, query, headers, body, remote, context.user (id, remote), context.request (method, path, locale).
+- Lane->host: record id/owner/value/resource (host-owned data the lane cannot own).
+- Hop count increments each leg; MAX_HOPS=4 enforced both sides.
+
+Measured bridge cost (Windows loopback, this machine only; not a portable benchmark):
+- direct host route /mochi/access-direct: p50 4.61 ms, p95 33.61 ms, mean 9.80 ms, ~102 req/s
+- bridged /mochi/access-demo (host->lane->host): p50 1531.68 ms, p95 1640.41 ms, mean 1560.14 ms, ~0.6 req/s
+- delta mean: +1550.34 ms per request
+- 200 requests each, measured with curl time_total.

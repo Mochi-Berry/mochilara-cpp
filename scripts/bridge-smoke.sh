@@ -76,6 +76,7 @@ done
 
 run_check "HOST->LANE" bash -c "curl -s http://127.0.0.1:8000/mochi/whoami | grep -q mochilara"
 run_check "LANE->HOST" bash -c "curl -s http://127.0.0.1:18723/host-whoami | grep -q laravelcpp"
+run_check "P8-FLOW" bash -c "curl -s 'http://127.0.0.1:8000/mochi/access-demo?resource=public' | grep -q host-owned"
 
 echo ""
 echo "SMOKE: $pass passed / $fail failed"
